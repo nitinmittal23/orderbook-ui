@@ -1,0 +1,39 @@
+# Dependencies
+/node_modules/
+
+# Build output and local runtime state
+/dist/
+/.next/
+/.vinext/
+/out/
+/.wrangler/
+/.vercel/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment and credentials
+.env*
+!.env.example
+.dev.vars*
+*.pem
+*.key
+/.aws/
+
+# Local simulation scripts and bot state
+/scripts/
+/.astra-market-bots*.json
+
+# Logs and temporary artifacts
+*.log
+/coverage/
+/outputs/
+/work/
+*.tmp
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
