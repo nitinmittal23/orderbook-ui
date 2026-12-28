@@ -66,7 +66,9 @@ export function TradingTerminal({ pair }: { pair: string }) {
   const cancellingId = pendingRequest?.action === "cancel" && requestBusy ? pendingRequest.orderId : null;
   const [loading, setLoading] = useState(true);
   const [connection, setConnection] = useState<"connecting" | "connected" | "unavailable">("connecting");
+  const [bookLive, setBookLive] = useState(false);
   const marketRequest = useRef<Promise<void> | null>(null);
+  const depthRequest = useRef({ running: false, pending: false, failed: false });
 
   useEffect(() => {
     const stored = localStorage.getItem("astra-user-id");
@@ -91,17 +93,39 @@ export function TradingTerminal({ pair }: { pair: string }) {
     const { base, quote } = selected;
     const promise = (async () => {
       const results = await Promise.allSettled([
-        marketApi.depth(base, quote), marketApi.ticker(base, quote), marketApi.trades(base, quote), marketApi.stats(base, quote),
+        marketApi.ticker(base, quote), marketApi.trades(base, quote), marketApi.stats(base, quote),
       ]);
       setConnection(results.every(result => result.status === "fulfilled") ? "connected" : "unavailable");
-      if (results[0].status === "fulfilled") setDepth(results[0].value);
-      if (results[1].status === "fulfilled") setTicker(results[1].value);
-      if (results[2].status === "fulfilled") setTrades(results[2].value.trades.map(trade => ({ ...trade, taker_side: trade.taker_side.toLowerCase() as Side })));
-      if (results[3].status === "fulfilled") setSnapshot(results[3].value);
+      if (results[0].status === "fulfilled") setTicker(results[0].value);
+      if (results[1].status === "fulfilled") setTrades(results[1].value.trades.map(trade => ({ ...trade, taker_side: trade.taker_side.toLowerCase() as Side })));
+      if (results[2].status === "fulfilled") setSnapshot(results[2].value);
     })();
     marketRequest.current = promise;
     void promise.finally(() => { marketRequest.current = null; });
     return promise;
+  }, [selected]);
+
+  const refreshDepth = useCallback(async () => {
+    if (!selected) return;
+    const request = depthRequest.current;
+    request.pending = true;
+    if (request.running) return;
+
+    request.running = true;
+    try {
+      // One more read covers updates that arrived during the previous fetch.
+      while (request.pending) {
+        request.pending = false;
+        try {
+          setDepth(await marketApi.depth(selected.base, selected.quote, AbortSignal.timeout(4000)));
+          request.failed = false;
+        } catch {
+          request.failed = true;
+        }
+      }
+    } finally {
+      request.running = false;
+    }
   }, [selected]);
 
   const refreshBalances = useCallback(async () => {
@@ -131,6 +155,34 @@ export function TradingTerminal({ pair }: { pair: string }) {
     document.addEventListener("visibilitychange", refreshIfVisible);
     return () => { window.clearTimeout(initial); window.clearInterval(timer); document.removeEventListener("visibilitychange", refreshIfVisible); };
   }, [refresh, selected]);
+
+  useEffect(() => {
+    if (!selected) return;
+
+    const stream = new EventSource(marketApi.bookEventsUrl(selected.base, selected.quote));
+    const onBookChanged = () => { void refreshDepth(); };
+    const refreshIfVisible = () => { if (!document.hidden) void refreshDepth(); };
+    stream.addEventListener("book_changed", onBookChanged);
+    stream.onopen = () => {
+      setBookLive(true);
+      onBookChanged();
+    };
+    stream.onerror = () => { setBookLive(false); };
+
+    void refreshDepth();
+    const timer = window.setInterval(() => {
+      if (!depthRequest.current.running && (stream.readyState !== EventSource.OPEN || depthRequest.current.failed)) {
+        refreshIfVisible();
+      }
+    }, 1000);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+
+    return () => {
+      stream.close();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
+    };
+  }, [refreshDepth, selected]);
 
   useEffect(() => {
     if (!selected) return;
@@ -178,7 +230,7 @@ export function TradingTerminal({ pair }: { pair: string }) {
         ? `Order #${result.order_id} cancelled and remaining funds unlocked.`
         : `Order #${result.order_id} accepted${fills ? ` · ${fills} fill${fills === 1 ? "" : "s"}` : ""}`;
       setStatus({ tone: "ok", text });
-      void Promise.allSettled([refresh(), refreshBalances()]);
+      void Promise.allSettled([refresh(), refreshDepth(), refreshBalances()]);
       return true;
     } catch (error) {
       finishOrderRequest(request);
@@ -248,10 +300,10 @@ export function TradingTerminal({ pair }: { pair: string }) {
               <Metric label={`24h vol (${selected.base})`} value={formatMarketVolume(snapshot?.volume_24h_base)} />
               <Metric label={`24h vol (${selected.quote})`} value={formatMarketVolume(snapshot?.volume_24h_quote)} />
             </div>
-            <button className="refresh-button" onClick={() => refresh()} title="Refresh market data" aria-label="Refresh market data"><RefreshCw size={16} /></button>
+            <button className="refresh-button" onClick={() => { void refresh(); void refreshDepth(); }} title="Refresh market data" aria-label="Refresh market data"><RefreshCw size={16} /></button>
           </section>
           <section className="orderbook-panel panel">
-            <div className="panel-heading"><div><h2>Order book</h2><span>Live depth</span></div><Activity size={17} className="accent" /></div>
+            <div className="panel-heading"><div><h2>Order book</h2><span>{bookLive ? "Live depth" : "Polling depth"}</span></div><Activity size={17} className="accent" /></div>
             <div className="depth-head"><span>Price ({selected.quote})</span><span>Size</span><span>Total ({selected.base})</span></div>
             <div className="depth-side asks">
               <EmptyRows count={14 - visibleAsks.length} />

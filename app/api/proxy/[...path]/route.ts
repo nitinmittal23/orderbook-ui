@@ -17,10 +17,16 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
       headers,
       body: request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer(),
       cache: "no-store",
+      signal: request.signal,
     });
+    const contentType = response.headers.get("content-type") ?? "text/plain";
+    const responseHeaders = new Headers({ "content-type": contentType });
+    if (contentType.startsWith("text/event-stream")) {
+      responseHeaders.set("cache-control", "no-cache, no-transform");
+    }
     return new Response(response.body, {
       status: response.status,
-      headers: { "content-type": response.headers.get("content-type") ?? "text/plain" },
+      headers: responseHeaders,
     });
   } catch {
     return Response.json(
