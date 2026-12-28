@@ -1,10 +1,8 @@
 "use client";
 
 import { FormEvent, useId, useState } from "react";
-import { marketApi } from "@/lib/api";
 import type { Balance, BookTicker, Market, OrderKind, Side } from "@/lib/types";
 
-type Notice = { tone: "ok" | "error"; text: string };
 type OrderValues = { price: string; stopPrice: string; quantity: string; budget: string };
 
 function compact(value: string | number | null | undefined, digits = 8) {
@@ -23,14 +21,13 @@ function percentageQuantity(available: number, price: number, step: string, perc
   return trimDecimal((steps * increment).toFixed(places));
 }
 
-export function OrderEntry({ market, balances, ticker, lastPrice, userId, onStatus, onRefresh }: {
+export function OrderEntry({ market, balances, ticker, lastPrice, blocked, onPlace }: {
   market: Market;
   balances: Record<string, Balance>;
   ticker: BookTicker | null;
   lastPrice: string | null | undefined;
-  userId: string;
-  onStatus: (notice: Notice) => void;
-  onRefresh: () => Promise<void>;
+  blocked: boolean;
+  onPlace: (kind: OrderKind, body: Record<string, string>, requestId: string) => Promise<boolean>;
 }) {
   const [kind, setKind] = useState<OrderKind>("limit");
   const [submitting, setSubmitting] = useState(false);
@@ -38,18 +35,12 @@ export function OrderEntry({ market, balances, ticker, lastPrice, userId, onStat
   async function place(side: Side, values: OrderValues) {
     setSubmitting(true);
     try {
-      const common = { base: market.base, quote: market.quote, side, quantity: values.quantity, client_order_id: crypto.randomUUID() };
+      const requestId = crypto.randomUUID();
+      const common = { base: market.base, quote: market.quote, side, quantity: values.quantity, client_order_id: requestId };
       const body = kind === "limit" ? { ...common, price: values.price }
         : kind === "stop-limit" ? { ...common, stop_price: values.stopPrice, limit_price: values.price }
         : side === "buy" ? { ...common, max_quote_amount: values.budget } : common;
-      const result = await marketApi.place(kind, body, userId);
-      const fills = "trades" in result ? result.trades.length : 0;
-      onStatus({ tone: "ok", text: `Order #${result.order_id} accepted${fills ? ` · ${fills} fill${fills === 1 ? "" : "s"}` : ""}` });
-      await onRefresh();
-      return true;
-    } catch (error) {
-      onStatus({ tone: "error", text: error instanceof Error ? error.message : "Order rejected" });
-      return false;
+      return await onPlace(kind, body, requestId);
     } finally {
       setSubmitting(false);
     }
@@ -59,13 +50,13 @@ export function OrderEntry({ market, balances, ticker, lastPrice, userId, onStat
     <div className="ticket-header"><strong>Spot trading</strong><span>{market.base}/{market.quote}</span></div>
     <div className="order-tabs" role="tablist" aria-label="Order type">{(["limit", "market", "stop-limit"] as OrderKind[]).map(item => <button type="button" role="tab" aria-selected={kind === item} key={item} className={kind === item ? "active" : ""} onClick={() => setKind(item)}>{item === "stop-limit" ? "Stop limit" : item}</button>)}</div>
     <div className="order-entry-grid">
-      <OrderSideForm key={`buy-${kind}`} side="buy" kind={kind} market={market} balance={balances[market.quote]} ticker={ticker} lastPrice={lastPrice} submitting={submitting} onPlace={place} />
-      <OrderSideForm key={`sell-${kind}`} side="sell" kind={kind} market={market} balance={balances[market.base]} ticker={ticker} lastPrice={lastPrice} submitting={submitting} onPlace={place} />
+      <OrderSideForm key={`buy-${kind}`} side="buy" kind={kind} market={market} balance={balances[market.quote]} ticker={ticker} lastPrice={lastPrice} submitting={submitting} blocked={blocked} onPlace={place} />
+      <OrderSideForm key={`sell-${kind}`} side="sell" kind={kind} market={market} balance={balances[market.base]} ticker={ticker} lastPrice={lastPrice} submitting={submitting} blocked={blocked} onPlace={place} />
     </div>
   </section>;
 }
 
-function OrderSideForm({ side, kind, market, balance, ticker, lastPrice, submitting, onPlace }: {
+function OrderSideForm({ side, kind, market, balance, ticker, lastPrice, submitting, blocked, onPlace }: {
   side: Side;
   kind: OrderKind;
   market: Market;
@@ -73,6 +64,7 @@ function OrderSideForm({ side, kind, market, balance, ticker, lastPrice, submitt
   ticker: BookTicker | null;
   lastPrice: string | null | undefined;
   submitting: boolean;
+  blocked: boolean;
   onPlace: (side: Side, values: OrderValues) => Promise<boolean>;
 }) {
   const [price, setPrice] = useState("");
@@ -112,7 +104,7 @@ function OrderSideForm({ side, kind, market, balance, ticker, lastPrice, submitt
     {kind === "market" && side === "buy" && <TicketField label="Max spend" unit={market.quote} value={budget} onChange={setBudget} required />}
     <div className="order-total"><span>{kind === "market" ? "Est. total" : "Total"}</span><strong>{estimatedTotal == null ? "—" : compact(estimatedTotal, 6)} {market.quote}</strong></div>
     <div className="order-capacity"><span>Max {side}</span><strong>{maxQuantity || "—"} {market.base}</strong></div>
-    <button className={`submit-order ${side}`} disabled={submitting || !quantity || (kind !== "market" && !price) || (kind === "stop-limit" && !stopPrice) || (kind === "market" && side === "buy" && !budget)}>{submitting ? "Submitting…" : `${side === "buy" ? "Buy" : "Sell"} ${market.base}`}</button>
+    <button className={`submit-order ${side}`} disabled={blocked || submitting || !quantity || (kind !== "market" && !price) || (kind === "stop-limit" && !stopPrice) || (kind === "market" && side === "buy" && !budget)}>{submitting ? "Submitting…" : `${side === "buy" ? "Buy" : "Sell"} ${market.base}`}</button>
   </form>;
 }
 

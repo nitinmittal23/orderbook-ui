@@ -11,8 +11,27 @@ import { ThemedSelect } from "./ThemedSelect";
 import { MarketChart } from "./MarketChart";
 import { ThemeToggle } from "./ThemeToggle";
 import { OrderEntry } from "./OrderEntry";
-import { marketApi } from "@/lib/api";
-import type { AccountOrder, AccountTrade, Balance, BookTicker, Depth, Market, MarketStats, RecentTrade, Side } from "@/lib/types";
+import { checkOrderRequest, marketApi, retryOrderRequest, sendOrderRequest } from "@/lib/api";
+import type { OrderRequest } from "@/lib/api";
+import type { AccountOrder, AccountTrade, Balance, BookTicker, Depth, Market, MarketStats, OrderKind, RecentTrade, Side } from "@/lib/types";
+
+const pendingRequestKey = "astra-pending-order-v1";
+
+function restoreOrderRequest(): OrderRequest | null {
+  try {
+    const stored = window.sessionStorage.getItem(pendingRequestKey);
+    return stored ? JSON.parse(stored) as OrderRequest : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeOrderRequest(request: OrderRequest | null) {
+  try {
+    if (request) window.sessionStorage.setItem(pendingRequestKey, JSON.stringify(request));
+    else window.sessionStorage.removeItem(pendingRequestKey);
+  } catch {}
+}
 
 const emptyDepth: Depth = { base: "", quote: "", bids: [], asks: [] };
 const compact = (value?: string | number | null, digits = 8) => value == null ? "—" : Number(value).toLocaleString(undefined, { maximumFractionDigits: digits });
@@ -40,14 +59,25 @@ export function TradingTerminal({ pair }: { pair: string }) {
   const [accountTrades, setAccountTrades] = useState<{ key: string; items: AccountTrade[] } | null>(null);
   const [accountBalances, setAccountBalances] = useState<{ key: string; items: Balance[] } | null>(null);
   const [accountTab, setAccountTab] = useState<"open" | "history" | "trades" | "balances">("open");
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [pendingRequest, setPendingRequest] = useState<OrderRequest | null>(null);
+  const [requestBusy, setRequestBusy] = useState(false);
+  const pendingRequestRef = useRef<OrderRequest | null>(null);
+  const requestBusyRef = useRef(false);
+  const cancellingId = pendingRequest?.action === "cancel" && requestBusy ? pendingRequest.orderId : null;
   const [loading, setLoading] = useState(true);
   const [connection, setConnection] = useState<"connecting" | "connected" | "unavailable">("connecting");
   const marketRequest = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     const stored = localStorage.getItem("astra-user-id");
-    if (stored) Promise.resolve().then(() => setUserId(stored));
+    const pending = restoreOrderRequest();
+    if (stored || pending) queueMicrotask(() => {
+      if (stored) setUserId(stored);
+      if (pending && !pendingRequestRef.current) {
+        pendingRequestRef.current = pending;
+        setPendingRequest(pending);
+      }
+    });
     marketApi.list().then(({ markets }) => {
       setConnection("connected");
       setMarkets(markets.filter(m => m.enabled));
@@ -127,14 +157,54 @@ export function TradingTerminal({ pair }: { pair: string }) {
   const holdings = accountBalances?.key === userId.trim() ? accountBalances.items : [];
   const spread = ticker?.best_ask && ticker?.best_bid ? +ticker.best_ask - +ticker.best_bid : null;
 
-  async function cancelOrder(orderId: string, base: string, quote: string) {
-    setCancellingId(orderId);
+  async function resolveOrderRequest(request: OrderRequest, action: "send" | "check" | "retry") {
+    if (requestBusyRef.current) return false;
+    if (pendingRequestRef.current && pendingRequestRef.current.requestId !== request.requestId) return false;
+    requestBusyRef.current = true;
+    pendingRequestRef.current = request;
+    setRequestBusy(true);
+    setPendingRequest(request);
+    storeOrderRequest(request);
+    setStatus(null);
+
     try {
-      await marketApi.cancel(base, quote, orderId, userId);
-      setStatus({ tone: "ok", text: `Order #${orderId} cancelled and remaining funds unlocked.` });
-      await Promise.all([refresh(), refreshBalances()]);
-    } catch (error) { setStatus({ tone: "error", text: error instanceof Error ? error.message : "Cancellation failed" }); }
-    finally { setCancellingId(null); }
+      const result = await (action === "check" ? checkOrderRequest(request)
+        : action === "retry" ? retryOrderRequest(request) : sendOrderRequest(request));
+      if (!result) return false;
+      finishOrderRequest(request);
+
+      const fills = "trades" in result ? result.trades.length : 0;
+      const text = request.action === "cancel"
+        ? `Order #${result.order_id} cancelled and remaining funds unlocked.`
+        : `Order #${result.order_id} accepted${fills ? ` · ${fills} fill${fills === 1 ? "" : "s"}` : ""}`;
+      setStatus({ tone: "ok", text });
+      void Promise.allSettled([refresh(), refreshBalances()]);
+      return true;
+    } catch (error) {
+      finishOrderRequest(request);
+      setStatus({ tone: "error", text: error instanceof Error ? error.message : "Order request failed" });
+      return false;
+    } finally {
+      requestBusyRef.current = false;
+      setRequestBusy(false);
+    }
+  }
+
+  function finishOrderRequest(request: OrderRequest) {
+    if (pendingRequestRef.current?.requestId !== request.requestId) return;
+    pendingRequestRef.current = null;
+    setPendingRequest(null);
+    storeOrderRequest(null);
+  }
+
+  function placeOrder(kind: OrderKind, body: Record<string, string>, requestId: string) {
+    return resolveOrderRequest({ action: "place", kind, body, requestId, userId: userId.trim() }, "send");
+  }
+
+  function cancelOrder(orderId: string, base: string, quote: string) {
+    return resolveOrderRequest({
+      action: "cancel", base, quote, orderId, requestId: crypto.randomUUID(), userId: userId.trim(),
+    }, "send");
   }
 
   return (
@@ -196,7 +266,7 @@ export function TradingTerminal({ pair }: { pair: string }) {
 
           <MarketChart market={selected} />
 
-          <OrderEntry market={selected} balances={balances} ticker={ticker} lastPrice={lastPrice} userId={userId} onStatus={setStatus} onRefresh={async () => { await Promise.all([refresh(), refreshBalances()]); }} />
+          <OrderEntry market={selected} balances={balances} ticker={ticker} lastPrice={lastPrice} blocked={pendingRequest !== null} onPlace={placeOrder} />
 
           <section className="market-trades-panel panel">
             <div className="panel-heading"><div><h2>Market trades</h2><span>Latest {selected.base}/{selected.quote} executions</span></div><span className="live-dot">Live</span></div>
@@ -212,7 +282,7 @@ export function TradingTerminal({ pair }: { pair: string }) {
               <div className="activity-intro"><span>Trading account #{userId || "—"} · All markets</span><strong>{accountTab === "open" ? `${activeOrders.length} open` : accountTab === "history" ? `${historyOrders.length} orders` : accountTab === "trades" ? `${myTrades.length} trades` : `${holdings.length} assets`}</strong></div>
               {accountTab === "open" || accountTab === "history" ? <div className="account-table-scroll"><div className={`account-table ${accountTab === "history" ? "history-table" : "open-table"}`}>
                 <div className="account-order-head"><span>Market / order</span><span>Side / type</span><span>{accountTab === "open" ? "Remaining" : "Quantity"}</span><span>Price</span><span>Status</span><span>Placed</span>{accountTab === "open" && <span></span>}</div>
-                {(accountTab === "open" ? activeOrders : historyOrders).map(order => <div className="account-order-row" key={order.order_id}><span><strong>{order.base}/{order.quote}</strong><small>#{order.order_id}</small></span><span className={order.side}>{order.side} · {order.kind}</span><span>{compact(accountTab === "open" ? order.remaining_quantity : order.original_quantity)} {order.base}</span><span>{compact(order.price)} {order.quote}</span><span className="order-status">{order.status.replaceAll("-", " ")}</span><time>{new Date(order.created_at).toLocaleString()}</time>{accountTab === "open" && <button disabled={cancellingId !== null} onClick={() => void cancelOrder(order.order_id, order.base, order.quote)}>{cancellingId === order.order_id ? "Cancelling…" : "Cancel"}</button>}</div>)}
+                {(accountTab === "open" ? activeOrders : historyOrders).map(order => <div className="account-order-row" key={order.order_id}><span><strong>{order.base}/{order.quote}</strong><small>#{order.order_id}</small></span><span className={order.side}>{order.side} · {order.kind}</span><span>{compact(accountTab === "open" ? order.remaining_quantity : order.original_quantity)} {order.base}</span><span>{compact(order.price)} {order.quote}</span><span className="order-status">{order.status.replaceAll("-", " ")}</span><time>{new Date(order.created_at).toLocaleString()}</time>{accountTab === "open" && <button disabled={pendingRequest !== null} onClick={() => void cancelOrder(order.order_id, order.base, order.quote)}>{cancellingId === order.order_id ? "Cancelling…" : "Cancel"}</button>}</div>)}
                 {!(accountTab === "open" ? activeOrders : historyOrders).length && <div className="list-empty">{accountTab === "open" ? "No open orders for this account" : "No completed or cancelled orders yet"}</div>}
               </div></div> : null}
               {accountTab === "trades" ? <div className="account-table-scroll"><div className="account-table trades-table"><div className="account-trade-head"><span>Market</span><span>Side</span><span>Price</span><span>Quantity</span><span>Executed</span></div>{myTrades.map(trade => <div className="account-trade-row" key={trade.trade_id}><strong>{trade.base}/{trade.quote}</strong><span className={trade.side}>{trade.side}</span><span>{compact(trade.price)} {trade.quote}</span><span>{compact(trade.quantity)} {trade.base}</span><time>{new Date(trade.executed_at).toLocaleString()}</time></div>)}{!myTrades.length && <div className="list-empty">No trades for this account yet</div>}</div></div> : null}
@@ -224,6 +294,13 @@ export function TradingTerminal({ pair }: { pair: string }) {
           </section>
         </div>
       )}
+      {pendingRequest && !requestBusy && <div className="toast order-request-toast" role="status">
+        <span>{pendingRequest.action === "cancel" ? "Cancellation" : "Order"} status unknown for account #{pendingRequest.userId}.</span>
+        <div className="order-request-actions">
+          <button type="button" onClick={() => void resolveOrderRequest(pendingRequest, "check")}>Check status</button>
+          <button type="button" onClick={() => void resolveOrderRequest(pendingRequest, "retry")}>Retry same request</button>
+        </div>
+      </div>}
       {status && <div className={`toast ${status.tone}`}><span>{status.text}</span><button onClick={() => setStatus(null)}><X size={15} /></button></div>}
     </main>
   );

@@ -6,7 +6,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
   const target = new URL(`/${path.join("/")}${source.search}`, backendUrl);
   const headers = new Headers();
 
-  for (const name of ["content-type", "accept", "x-user-id"]) {
+  for (const name of ["content-type", "accept", "x-user-id", "idempotency-key"]) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
