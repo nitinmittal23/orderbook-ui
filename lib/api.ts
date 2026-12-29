@@ -13,16 +13,25 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   const headers = new Headers(init.headers);
   headers.set("content-type", "application/json");
   const response = await fetch(`${root}${path}`, { ...init, headers, cache: "no-store" });
+  const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   if (!response.ok) {
-    const text = await response.text();
-    let message = text || `Request failed (${response.status})`;
+    let message = `Request failed (${response.status})`;
     let code: string | undefined;
-    try {
-      const parsed = JSON.parse(text);
-      message = parsed.message ?? parsed.error ?? message;
-      code = parsed.code;
-    } catch {}
+    if (contentType.includes("application/json")) {
+      try {
+        const parsed = await response.json();
+        const detail = parsed?.message ?? parsed?.error;
+        if (typeof detail === "string" && detail.length <= 300) message = detail;
+        if (typeof parsed?.code === "string") code = parsed.code;
+      } catch {}
+    } else if (contentType.startsWith("text/plain")) {
+      const detail = (await response.text()).trim();
+      if (detail && detail.length <= 300 && !detail.startsWith("<")) message = detail;
+    }
     throw new ApiRequestError(message, response.status, code);
+  }
+  if (!contentType.includes("application/json")) {
+    throw new ApiRequestError("Unexpected response from the trading API", 502);
   }
   return response.json() as Promise<T>;
 }

@@ -51,6 +51,10 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
       signal: request.signal,
     });
     const contentType = response.headers.get("content-type") ?? "text/plain";
+    if (contentType.toLowerCase().startsWith("text/html")) {
+      await response.body?.cancel();
+      return backendUnavailable();
+    }
     const responseHeaders = new Headers({ "content-type": contentType });
     if (contentType.startsWith("text/event-stream")) {
       responseHeaders.set("cache-control", "no-cache, no-transform");

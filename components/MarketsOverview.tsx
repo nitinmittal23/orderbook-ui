@@ -104,12 +104,12 @@ export function MarketsOverview() {
     </header>
     <div className="market-directory">
       <section className="directory-heading">
-        <div><h1>Market overview</h1><p>Your view of the market. Every asset, every pair.</p></div>
+        <h1>Markets</h1>
         <span className={`directory-feed ${error ? "feed-error" : ""}`}><i />{loading ? "Connecting to markets" : error ? "Connection interrupted" : "Updates every 10s"}</span>
       </section>
       {error && <p className="markets-error" role="alert">Market data unavailable. Retrying automatically.</p>}
       <section className="market-highlights" aria-label="Market highlights">
-        <div className="market-highlight market-at-glance"><div className="highlight-heading"><h2>Exchange at a glance</h2><span>Spot</span></div><div className="exchange-counts"><div><strong>{loading ? "—" : assets.length}</strong><span>Listed assets</span></div><div><strong>{loading ? "—" : markets.length}</strong><span>Trading pairs</span></div></div><div className="exchange-availability"><span className="availability-dot" />{loading ? "Loading exchange activity…" : `${active.length} markets available to trade`}<ArrowUpRight size={14} /></div></div>
+        <div className="market-highlight market-at-glance"><div className="highlight-heading"><h2>Exchange overview</h2></div><div className="exchange-counts"><div><strong>{loading ? "—" : active.length}</strong><span>Active pairs</span></div><div><strong>{loading ? "—" : assets.length}</strong><span>Listed assets</span></div></div></div>
         <Highlight title="Top volume" note={highlightQuote ?? "24h"} rows={byVolume.slice(0, 3)} loading={loading} metric="volume" empty="Volume data is not available yet." />
         <Highlight title="Top gainers" note="24h" rows={gainers.slice(0, 3)} loading={loading} empty="No markets are up over 24h." />
         <Highlight title="Top losers" note="24h" rows={losers.slice(0, 3)} loading={loading} empty="No markets are down over 24h." />
@@ -121,9 +121,9 @@ export function MarketsOverview() {
           </div>
           <label className="directory-search"><Search size={18} /><input aria-label="Search markets" placeholder="Search assets or pairs" value={query} onChange={event => setQuery(event.target.value)} />{query && <button aria-label="Clear search" onClick={() => setQuery("")}><X size={14} /></button>}</label>
         </div>
-        <div className="directory-filters" aria-label="Quote currency"><button aria-pressed={!quote} onClick={() => setQuote("")}>All</button>{quotes.map(symbol => <button key={symbol} aria-pressed={quote === symbol} onClick={() => setQuote(symbol)}>{symbol}</button>)}{asset && <button className="selected-asset" onClick={() => setAsset("")} aria-label={`Clear ${asset} asset filter`}>{asset}<X size={12} /></button>}<span>Spot trading</span></div>
+        <div className="directory-filters" aria-label="Quote currency"><button aria-pressed={!quote} onClick={() => setQuote("")}>All quotes</button>{quotes.map(symbol => <button key={symbol} aria-pressed={quote === symbol} onClick={() => setQuote(symbol)}>{symbol}</button>)}{asset && <button className="selected-asset" onClick={() => setAsset("")} aria-label={`Clear ${asset} asset filter`}>{asset}<X size={12} /></button>}</div>
         <div id="directory-results" role="tabpanel" aria-labelledby={`${view}-view`}>
-          <div className="directory-table-title"><div><h2>{view === "markets" ? "Spot markets" : "All assets"}</h2><p>{view === "markets" ? "Live prices and 24-hour activity across our trading pairs." : "Explore listed assets and the markets where they trade."}</p></div><span>{loading ? "" : `${resultCount} ${view === "markets" ? "pairs" : "assets"}`}</span></div>
+          <div className="directory-table-title"><h2>{view === "markets" ? "Spot markets" : "Listed assets"}</h2><span>{loading ? "" : `${resultCount} ${view === "markets" ? "pairs" : "assets"}`}</span></div>
           <div className="directory-table-scroll"><table className="directory-table"><thead><tr>{sortHeading("name", view === "markets" ? "Trading pair" : "Asset")}{sortHeading("price", "Price")}{sortHeading("change", "24h change")}{view === "markets" ? <><th>24h high / low</th>{sortHeading("volume", "24h volume")}</> : <><th>Reference pair</th><th>Markets</th></>}<th>Action</th></tr></thead><tbody>
             {view === "markets" ? visible.map(row => <tr key={row.market.id}>
               <td>{row.market.enabled ? <Link className="directory-identity" href={tradePath(row.market)}><AssetIcon symbol={row.market.base} /><span><strong>{row.market.base}<em> / {row.market.quote}</em></strong><small>{assetName(row.market.base)}</small></span></Link> : <div className="directory-identity"><AssetIcon symbol={row.market.base} /><span><strong>{row.market.base} / {row.market.quote}</strong><small>Trading paused</small></span></div>}</td>

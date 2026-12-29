@@ -30,6 +30,7 @@ export function OrderEntry({ market, balances, ticker, lastPrice, blocked, onPla
   onPlace: (kind: OrderKind, body: Record<string, string>, requestId: string) => Promise<boolean>;
 }) {
   const [kind, setKind] = useState<OrderKind>("limit");
+  const [side, setSide] = useState<Side>("buy");
   const [submitting, setSubmitting] = useState(false);
 
   async function place(side: Side, values: OrderValues) {
@@ -47,16 +48,18 @@ export function OrderEntry({ market, balances, ticker, lastPrice, blocked, onPla
   }
 
   return <section className="ticket-panel panel" aria-label="Place spot order">
-    <div className="ticket-header"><strong>Spot trading</strong><span>{market.base}/{market.quote}</span></div>
-    <div className="order-tabs" role="tablist" aria-label="Order type">{(["limit", "market", "stop-limit"] as OrderKind[]).map(item => <button type="button" role="tab" aria-selected={kind === item} key={item} className={kind === item ? "active" : ""} onClick={() => setKind(item)}>{item === "stop-limit" ? "Stop limit" : item}</button>)}</div>
-    <div className="order-entry-grid">
-      <OrderSideForm key={`buy-${kind}`} side="buy" kind={kind} market={market} balance={balances[market.quote]} ticker={ticker} lastPrice={lastPrice} submitting={submitting} blocked={blocked} onPlace={place} />
-      <OrderSideForm key={`sell-${kind}`} side="sell" kind={kind} market={market} balance={balances[market.base]} ticker={ticker} lastPrice={lastPrice} submitting={submitting} blocked={blocked} onPlace={place} />
+    <div className="panel-heading"><h2>Place order</h2><span className="ticket-pair">{market.base}/{market.quote}</span></div>
+    <div className="order-side-switch" role="group" aria-label="Order side">
+      <button type="button" aria-pressed={side === "buy"} onClick={() => setSide("buy")}>Buy</button>
+      <button type="button" aria-pressed={side === "sell"} onClick={() => setSide("sell")}>Sell</button>
     </div>
+    <div className="order-tabs" role="tablist" aria-label="Order type">{(["limit", "market", "stop-limit"] as OrderKind[]).map(item => <button type="button" role="tab" aria-selected={kind === item} key={item} className={kind === item ? "active" : ""} onClick={() => setKind(item)}>{item === "stop-limit" ? "Stop limit" : item}</button>)}</div>
+    <OrderSideForm key={`buy-${kind}`} hidden={side !== "buy"} side="buy" kind={kind} market={market} balance={balances[market.quote]} ticker={ticker} lastPrice={lastPrice} submitting={submitting} blocked={blocked} onPlace={place} />
+    <OrderSideForm key={`sell-${kind}`} hidden={side !== "sell"} side="sell" kind={kind} market={market} balance={balances[market.base]} ticker={ticker} lastPrice={lastPrice} submitting={submitting} blocked={blocked} onPlace={place} />
   </section>;
 }
 
-function OrderSideForm({ side, kind, market, balance, ticker, lastPrice, submitting, blocked, onPlace }: {
+function OrderSideForm({ side, kind, market, balance, ticker, lastPrice, submitting, blocked, hidden, onPlace }: {
   side: Side;
   kind: OrderKind;
   market: Market;
@@ -65,6 +68,7 @@ function OrderSideForm({ side, kind, market, balance, ticker, lastPrice, submitt
   lastPrice: string | null | undefined;
   submitting: boolean;
   blocked: boolean;
+  hidden: boolean;
   onPlace: (side: Side, values: OrderValues) => Promise<boolean>;
 }) {
   const [price, setPrice] = useState("");
@@ -95,8 +99,8 @@ function OrderSideForm({ side, kind, market, balance, ticker, lastPrice, submitt
     }
   }
 
-  return <form className={`order-side-form ${side}`} onSubmit={submit}>
-    <div className="order-side-heading"><strong>{side === "buy" ? "Buy" : "Sell"} {market.base}</strong><span>Available <b>{compact(balance?.available)} {side === "buy" ? market.quote : market.base}</b></span></div>
+  return <form className="order-side-form" hidden={hidden} onSubmit={submit}>
+    <div className="order-side-heading"><span>Available balance</span><strong>{compact(balance?.available)} {side === "buy" ? market.quote : market.base}</strong></div>
     {kind === "stop-limit" && <TicketField label="Stop price" unit={market.quote} value={stopPrice} onChange={setStopPrice} required />}
     {kind === "market" ? <div className="order-market-price"><span>Price</span><strong>Market price</strong></div> : <TicketField label="Price" unit={market.quote} value={price} onChange={setPrice} placeholder={bestPrice ?? undefined} action={bestPrice ? { label: "Best", onClick: () => setPrice(bestPrice) } : undefined} required />}
     <TicketField label="Amount" unit={market.base} value={quantity} onChange={value => { setQuantity(value); setSelectedPercent(null); }} required />

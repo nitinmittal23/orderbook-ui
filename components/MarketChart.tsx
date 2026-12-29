@@ -12,7 +12,7 @@ export function MarketChart({ market }: { market: Market }) {
   const label = CANDLE_INTERVALS.find(item => item.value === interval)!.label;
   return <section className="chart-panel panel" aria-label={`${market.base}/${market.quote} price chart`}>
     <div className="panel-heading chart-heading">
-      <div><h2>{market.base}/{market.quote}</h2><span>{label} candles · UTC</span></div>
+      <div><h2>Price chart</h2><span>{label} candles · UTC</span></div>
       <div className="chart-intervals" role="group" aria-label="Candle interval">
         {QUICK_INTERVALS.map(value => <button key={value} type="button" aria-pressed={interval === value} className={interval === value ? "active" : ""} onClick={() => setInterval(value)}>{value}</button>)}
         <ThemedSelect label="More candle intervals" value={interval} active={!QUICK_INTERVALS.includes(interval)} displayValue={QUICK_INTERVALS.includes(interval) ? "More" : interval} options={CANDLE_INTERVALS.filter(item => !QUICK_INTERVALS.includes(item.value)).map(item => ({ value: item.value, label: item.label, detail: item.value }))} onChange={value => setInterval(value as CandleInterval)} />

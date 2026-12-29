@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, ChevronDown, RefreshCw, Wifi, X } from "lucide-react";
+import { ChevronDown, CircleUserRound, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -11,6 +11,7 @@ import { ThemedSelect } from "./ThemedSelect";
 import { MarketChart } from "./MarketChart";
 import { ThemeToggle } from "./ThemeToggle";
 import { OrderEntry } from "./OrderEntry";
+import { AssetIcon, assetName } from "./AssetIcon";
 import { checkOrderRequest, marketApi, retryOrderRequest, sendOrderRequest } from "@/lib/api";
 import type { OrderRequest } from "@/lib/api";
 import type { AccountOrder, AccountTrade, Balance, BookTicker, Depth, Market, MarketStats, OrderKind, RecentTrade, Side } from "@/lib/types";
@@ -71,6 +72,8 @@ export function TradingTerminal({ pair }: { pair: string }) {
   const depthRequest = useRef({ running: false, pending: false, failed: false });
 
   useEffect(() => {
+    let disposed = false;
+    let retry: number | undefined;
     const stored = localStorage.getItem("astra-user-id");
     const pending = restoreOrderRequest();
     if (stored || pending) queueMicrotask(() => {
@@ -80,10 +83,26 @@ export function TradingTerminal({ pair }: { pair: string }) {
         setPendingRequest(pending);
       }
     });
-    marketApi.list().then(({ markets }) => {
-      setConnection("connected");
-      setMarkets(markets.filter(m => m.enabled));
-    }).catch(e => { setConnection("unavailable"); setStatus({ tone: "error", text: e.message }); }).finally(() => setLoading(false));
+    async function loadMarkets() {
+      try {
+        const { markets } = await marketApi.list();
+        if (disposed) return;
+        setMarkets(markets.filter(m => m.enabled));
+        setConnection("connected");
+      } catch {
+        if (disposed) return;
+        setConnection("unavailable");
+        retry = window.setTimeout(loadMarkets, 2000);
+      } finally {
+        if (!disposed) setLoading(false);
+      }
+    }
+
+    void loadMarkets();
+    return () => {
+      disposed = true;
+      window.clearTimeout(retry);
+    };
   }, []);
 
   // The page keys this component by pair, so one instance only ever loads one market.
@@ -271,10 +290,10 @@ export function TradingTerminal({ pair }: { pair: string }) {
         <Link href="/" className="brand-link" aria-label="ASTRA markets"><Brand /></Link>
         <MarketNavigation active="spot" />
         <div className="topbar-right">
-          <span className={`connection ${connection}`} role="status"><Wifi size={16} />{connection === "connecting" ? "Connecting…" : connection === "connected" ? "Data connected" : "Data unavailable"}</span>
+          <span className={`connection ${connection}`} role="status">{connection === "connecting" ? "Connecting…" : connection === "connected" ? "Data connected" : "Data unavailable"}</span>
           <ThemeToggle />
           <details className="account-menu">
-            <summary>Trading account <strong>#{userId || "—"}</strong><ChevronDown size={16} /></summary>
+            <summary aria-label={`Trading account ${userId || "not selected"}`}><CircleUserRound size={17} aria-hidden="true" /><span>Account</span><strong>#{userId || "—"}</strong><ChevronDown size={14} aria-hidden="true" /></summary>
             <div className="account-popover">
               <h2>Trading account</h2>
               <p>This account is used for your balances, new orders, and cancellations. Account #1 is the default.</p>
@@ -288,17 +307,20 @@ export function TradingTerminal({ pair }: { pair: string }) {
       {!selected ? (
         <section className="onboarding-empty">
           <Brand compact /><h1>{loading ? "Finding markets…" : connection === "unavailable" ? "Market data unavailable" : "Market unavailable"}</h1>
-          <p>{loading ? "Connecting to market data." : connection === "unavailable" ? "Unable to load markets. Please try again shortly." : `${pair} is not an active trading pair.`}</p>
+          <p>{loading ? "Connecting to market data." : connection === "unavailable" ? "Retrying automatically." : `${pair} is not an active trading pair.`}</p>
           {!loading && <Link className="market-trade-link" href="/">Browse markets</Link>}
         </section>
       ) : (
         <div className="terminal-grid">
           <section className="market-strip" aria-label={`${selected.base}/${selected.quote} market summary`}>
             <div className="market-identity">
-              <span className="coin-badge">{selected.base.slice(0, 1)}</span>
-              <div className="market-identity-copy"><div className="market-pair"><ThemedSelect label="Trading pair" variant="pair" value={String(selected.id)} options={markets.map(m => ({ value: String(m.id), label: `${m.base}/${m.quote}` }))} onChange={value => { const market = markets.find(m => String(m.id) === value); if (market) selectMarket(market); }} /></div><div className="market-context"><span className="spot-pill">Spot</span><span>24h market overview</span></div></div>
+              <AssetIcon symbol={selected.base} />
+              <div className="market-identity-copy">
+                <span className="market-context">{assetName(selected.base)} · Spot</span>
+                <div className="market-pair"><ThemedSelect label="Trading pair" variant="pair" value={String(selected.id)} options={markets.map(m => ({ value: String(m.id), label: `${m.base}/${m.quote}` }))} onChange={value => { const market = markets.find(m => String(m.id) === value); if (market) selectMarket(market); }} /></div>
+              </div>
             </div>
-            <div className="market-last"><span className="market-label">Last price</span><strong className={change24h != null && change24h < 0 ? "sell" : "buy"}>{formatMarketPrice(lastPrice, selected.price_tick)}</strong></div>
+            <div className="market-last"><span className="market-label">Last price</span><div><strong>{formatMarketPrice(lastPrice, selected.price_tick)}</strong><span>{selected.quote}</span></div></div>
             <div className="market-snapshot">
               <Metric label="24h change" value={change24h == null ? "—" : `${change24h >= 0 ? "+" : ""}${change24h.toFixed(2)}%`} tone={change24h == null ? undefined : change24h < 0 ? "sell" : "buy"} />
               <Metric label="24h high" value={formatMarketPrice(snapshot?.high_24h, selected.price_tick)} />
@@ -308,12 +330,14 @@ export function TradingTerminal({ pair }: { pair: string }) {
             </div>
             <button className="refresh-button" onClick={() => { void refresh(); void refreshDepth(); }} title="Refresh market data" aria-label="Refresh market data"><RefreshCw size={16} /></button>
           </section>
+          <MarketChart market={selected} />
+
           <section className="orderbook-panel panel">
-            <div className="panel-heading"><div><h2>Order book</h2><span>{bookLive ? "Live depth" : "Polling depth"}</span></div><Activity size={17} className="accent" /></div>
+            <div className="panel-heading"><h2>Order book</h2><span className={bookLive ? "live-dot" : "depth-status"}>{bookLive ? "Live depth" : "Polling depth"}</span></div>
             <div className="depth-head"><span>Price ({selected.quote})</span><span>Size</span><span>Total ({selected.base})</span></div>
             <div className="depth-side asks">
+              {visibleAsks.map(level => <DepthRow key={level.price} level={level} side="sell" max={maxDepth} />)}
               <EmptyRows count={14 - visibleAsks.length} />
-              {[...visibleAsks].reverse().map((level, i) => <DepthRow key={`${level.price}-${i}`} level={level} side="sell" max={maxDepth} />)}
             </div>
             <div className="spread-row" data-side={latestTrade?.taker_side}><strong>{formatMarketPrice(latestTrade?.price ?? lastPrice, selected.price_tick)}</strong><span>Spread {compact(spread, 6)}</span></div>
             <div className="depth-side bids">
@@ -322,17 +346,16 @@ export function TradingTerminal({ pair }: { pair: string }) {
             </div>
           </section>
 
-          <MarketChart market={selected} />
-
           <OrderEntry market={selected} balances={balances} ticker={ticker} lastPrice={lastPrice} blocked={pendingRequest !== null} onPlace={placeOrder} />
 
           <section className="market-trades-panel panel">
-            <div className="panel-heading"><div><h2>Market trades</h2><span>Latest {selected.base}/{selected.quote} executions</span></div><span className="live-dot">Live</span></div>
+            <div className="panel-heading"><h2>Recent trades</h2></div>
             <div className="market-trades-head"><span>Price ({selected.quote})</span><span>Amount ({selected.base})</span><span>Time</span></div>
             <div className="market-trades-list">{trades.map(trade => <div className="market-trade-row" data-side={trade.taker_side} key={trade.trade_id}><span className="market-trade-price">{formatMarketPrice(trade.price, selected.price_tick)}</span><span>{compact(trade.quantity)}</span><time>{formatTime(trade.executed_at)}</time></div>)}{!trades.length && <div className="list-empty">No market trades yet</div>}</div>
           </section>
 
           <section className="activity-panel panel">
+            <div className="panel-heading"><h2>Your activity</h2></div>
             <div className="activity-tabs" role="tablist" aria-label="Your account">
               {([ ["open", "Open orders"], ["history", "Order history"], ["trades", "My trades"], ["balances", "Holdings"] ] as const).map(([tab, label]) => <button key={tab} id={`${tab}-tab`} role="tab" aria-selected={accountTab === tab} aria-controls="account-content" className={accountTab === tab ? "active" : ""} onClick={() => { setAccountTab(tab); void refreshBalances(); }}>{label}{tab === "open" && activeOrders.length ? <span className="order-count">{activeOrders.length}</span> : null}</button>)}
             </div>
