@@ -159,18 +159,24 @@ export function TradingTerminal({ pair }: { pair: string }) {
   useEffect(() => {
     if (!selected) return;
 
-    const stream = new EventSource(marketApi.bookEventsUrl(selected.base, selected.quote));
     const onBookChanged = () => { void refreshDepth(); };
     const refreshIfVisible = () => { if (!document.hidden) void refreshDepth(); };
-    stream.addEventListener("book_changed", onBookChanged);
-    stream.onopen = () => {
-      setBookLive(true);
-      onBookChanged();
+    const connect = () => {
+      const stream = new EventSource(marketApi.bookEventsUrl(selected.base, selected.quote));
+      stream.addEventListener("book_changed", onBookChanged);
+      stream.onopen = () => {
+        setBookLive(true);
+        onBookChanged();
+      };
+      stream.onerror = () => { setBookLive(false); };
+      return stream;
     };
-    stream.onerror = () => { setBookLive(false); };
+    let stream = connect();
 
     void refreshDepth();
     const timer = window.setInterval(() => {
+      // An HTTP error during takeover can close EventSource permanently.
+      if (!document.hidden && stream.readyState === EventSource.CLOSED) stream = connect();
       if (!depthRequest.current.running && (stream.readyState !== EventSource.OPEN || depthRequest.current.failed)) {
         refreshIfVisible();
       }

@@ -14,6 +14,17 @@ npm run dev
 
 Open http://localhost:3001. Set `ORDERBOOK_API_URL` in `.env.local` to use a different backend.
 
+### Try backend failover locally
+
+Run both Rust backends with the same `DATABASE_URL`. In one terminal use `ORDERBOOK_BIND_ADDR=127.0.0.1:3000 cargo run -- --standby --auto-promote`. In a second terminal use the same command with `ORDERBOOK_BIND_ADDR=127.0.0.1:3002`. Then set the UI's backend URLs and restart the UI:
+
+```dotenv
+ORDERBOOK_API_URL=http://127.0.0.1:3000
+ORDERBOOK_STANDBY_API_URL=http://127.0.0.1:3002
+```
+
+The proxy checks which backend answers `/health` before forwarding a request. Stop the active process and watch the order book reconnect to the promoted backend. The URL labels are just the order in which the proxy checks the instances. With only `ORDERBOOK_API_URL` set, the proxy sends requests directly to that backend.
+
 ## Commands
 
 | Command | Purpose |

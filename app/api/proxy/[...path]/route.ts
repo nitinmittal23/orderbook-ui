@@ -1,9 +1,35 @@
 const backendUrl = process.env.ORDERBOOK_API_URL ?? "http://127.0.0.1:3000";
+const standbyUrl = process.env.ORDERBOOK_STANDBY_API_URL;
+
+async function pickBackend(signal: AbortSignal): Promise<string | undefined> {
+  if (!standbyUrl || standbyUrl === backendUrl) return backendUrl;
+
+  for (const url of [backendUrl, standbyUrl]) {
+    signal.throwIfAborted();
+    try {
+      const health = await fetch(new URL("/health", url), {
+        cache: "no-store",
+        redirect: "manual",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(750)]),
+      });
+      const body = await health.text();
+      if (health.ok && body === "ok") return url;
+    } catch {
+      // The other instance may have taken over.
+    }
+  }
+}
+
+function backendUnavailable() {
+  return Response.json(
+    { code: "BACKEND_UNAVAILABLE", message: "Cannot reach an active Rust API" },
+    { status: 502 },
+  );
+}
 
 async function proxy(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const source = new URL(request.url);
-  const target = new URL(`/${path.join("/")}${source.search}`, backendUrl);
   const headers = new Headers();
 
   for (const name of ["content-type", "accept", "x-user-id", "idempotency-key"]) {
@@ -12,6 +38,11 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
   }
 
   try {
+    const origin = await pickBackend(request.signal);
+    if (!origin) return backendUnavailable();
+    const target = new URL(origin);
+    target.pathname = `/${path.join("/")}`;
+    target.search = source.search;
     const response = await fetch(target, {
       method: request.method,
       headers,
@@ -29,10 +60,8 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
       headers: responseHeaders,
     });
   } catch {
-    return Response.json(
-      { code: "BACKEND_UNAVAILABLE", message: `Cannot reach the Rust API at ${backendUrl}` },
-      { status: 502 },
-    );
+    // The selected backend may already have received the request. Send it only once.
+    return backendUnavailable();
   }
 }
 
